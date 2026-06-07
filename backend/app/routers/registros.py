@@ -1,0 +1,165 @@
+from typing import List
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select, func, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import ValidationError
+
+from app.database import get_db
+from app.models.registro import Registro
+from app.schemas.registro import RegistroCreate, RegistroUpdate, RegistroResponse
+from app.services.websocket_manager import manager
+
+router = APIRouter(prefix="/api/registros", tags=["registros"])
+
+
+def _registro_to_response(registro: Registro) -> RegistroResponse:
+    """Convierte modelo DB a response, mapeando rtn_id → numero_identidad."""
+    data = {
+        "id": registro.id,
+        "numero_factura": registro.numero_factura,
+        "fecha_checkin": registro.fecha_checkin,
+        "fecha_checkout": registro.fecha_checkout,
+        "nombre_cliente": registro.nombre_cliente,
+        "tipo_identidad": registro.tipo_identidad,
+        "numero_identidad": registro.rtn_id,
+        "nacionalidad": registro.nacionalidad,
+        "procedencia": registro.procedencia,
+        "nombre_habitacion": registro.nombre_habitacion,
+        "numero_personas": registro.numero_personas,
+        "total": registro.total,
+        "metodo_pago": registro.metodo_pago,
+        "noches": registro.noches,
+        "estado_registro": registro.estado_registro,
+        "created_at": registro.created_at,
+    }
+    return RegistroResponse.model_validate(data)
+
+
+@router.post("/", response_model=RegistroResponse, status_code=201)
+async def crear_registro(
+    payload: RegistroCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    registro = Registro(
+        numero_factura=payload.numero_factura,
+        fecha_checkin=payload.fecha_checkin,
+        fecha_checkout=payload.fecha_checkout,
+        nombre_cliente=payload.nombre_cliente,
+        tipo_identidad=payload.tipo_identidad,
+        rtn_id=payload.numero_identidad,
+        nacionalidad=payload.nacionalidad,
+        procedencia=payload.procedencia,
+        nombre_habitacion=payload.nombre_habitacion,
+        numero_personas=payload.numero_personas,
+        total=payload.total,
+        metodo_pago=payload.metodo_pago,
+        noches=payload.noches,
+    )
+    db.add(registro)
+    await db.commit()
+    await db.refresh(registro)
+
+    response = _registro_to_response(registro)
+    await manager.broadcast({
+        "tipo": "nuevo_registro",
+        "registro": response.model_dump(mode="json"),
+    })
+
+    return response
+
+
+@router.get("/", response_model=List[RegistroResponse])
+async def listar_registros(
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Registro)
+        .order_by(Registro.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    registros = result.scalars().all()
+    return [_registro_to_response(r) for r in registros]
+
+
+@router.get("/{registro_id}", response_model=RegistroResponse)
+async def obtener_registro(
+    registro_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(Registro).where(Registro.id == registro_id))
+    registro = result.scalar_one_or_none()
+    if registro is None:
+        raise HTTPException(status_code=404, detail="Registro no encontrado")
+    return _registro_to_response(registro)
+
+
+@router.put("/{registro_id}", response_model=RegistroResponse)
+async def actualizar_registro(
+    registro_id: int,
+    payload: RegistroUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(Registro).where(Registro.id == registro_id))
+    registro = result.scalar_one_or_none()
+    if registro is None:
+        raise HTTPException(status_code=404, detail="Registro no encontrado")
+
+    update_data = payload.model_dump(exclude_unset=True, by_alias=True)
+
+    # Mapear alias 'estado' → 'estado_registro'
+    if "estado" in update_data:
+        update_data["estado_registro"] = update_data.pop("estado")
+
+    # Mapear numero_identidad → rtn_id para la DB
+    if "numero_identidad" in update_data:
+        update_data["rtn_id"] = update_data.pop("numero_identidad")
+
+    # Merge with existing dates for validation
+    fecha_checkin = update_data.get("fecha_checkin", registro.fecha_checkin)
+    fecha_checkout = update_data.get("fecha_checkout", registro.fecha_checkout)
+
+    if fecha_checkout <= fecha_checkin:
+        raise HTTPException(
+            status_code=422,
+            detail="fecha_checkout debe ser posterior a fecha_checkin",
+        )
+
+    if "fecha_checkin" in update_data or "fecha_checkout" in update_data:
+        update_data["noches"] = (fecha_checkout - fecha_checkin).days
+
+    for field, value in update_data.items():
+        setattr(registro, field, value)
+
+    await db.commit()
+    await db.refresh(registro)
+
+    response = _registro_to_response(registro)
+    await manager.broadcast({
+        "tipo": "registro_actualizado",
+        "registro": response.model_dump(mode="json"),
+    })
+
+    return response
+
+
+@router.delete("/{registro_id}", status_code=204)
+async def eliminar_registro(
+    registro_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(Registro).where(Registro.id == registro_id))
+    registro = result.scalar_one_or_none()
+    if registro is None:
+        raise HTTPException(status_code=404, detail="Registro no encontrado")
+
+    await db.execute(delete(Registro).where(Registro.id == registro_id))
+    await db.commit()
+
+    await manager.broadcast({
+        "tipo": "registro_eliminado",
+        "registro_id": registro_id,
+    })

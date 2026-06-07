@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.env
+*.egg-info/
+dist/
+build/
+node_modules/
+.venv/
+venv/
+*.log
+.DS_Store
+postgres_data/
+frontend/dist/

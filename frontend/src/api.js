@@ -1,0 +1,53 @@
+const API_BASE = import.meta.env.PROD ? '' : '';
+
+async function request(url, options = {}) {
+  const res = await fetch(`${API_BASE}${url}`, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+    ...options,
+  });
+
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    const msg = errData.detail || errData.message || `Error ${res.status}`;
+    throw new Error(msg);
+  }
+
+  // 204 No Content — no body to parse
+  if (res.status === 204) return null;
+
+  return res.json();
+}
+
+// Registros
+export const getRegistros = (limit = 100) =>
+  request(`/api/registros/?limit=${limit}`);
+
+export const getRegistro = (id) =>
+  request(`/api/registros/${id}`);
+
+export const createRegistro = (data) =>
+  request('/api/registros/', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+
+export const updateRegistro = (id, data) =>
+  request(`/api/registros/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+
+export const deleteRegistro = (id) =>
+  request(`/api/registros/${id}`, {
+    method: 'DELETE',
+  }).then(() => true);
+
+// Catálogos
+export const getNacionalidades = () =>
+  request('/api/catalogos/nacionalidades');
+
+export const getHabitaciones = () =>
+  request('/api/catalogos/habitaciones');

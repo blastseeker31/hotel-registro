@@ -1,0 +1,55 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: hotel-registro-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hotel
+      POSTGRES_PASSWORD: hotel_registro_2026
+      POSTGRES_DB: hotel_registro
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hotel -d hotel_registro"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - proyectitos
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hotel-registro-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://hotel:hotel_registro_2026@hotel-registro-db:5432/hotel_registro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - proyectitos
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: hotel-registro-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - proyectitos
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  proyectitos:
+    external: true
