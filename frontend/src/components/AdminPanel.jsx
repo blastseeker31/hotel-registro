@@ -41,6 +41,7 @@ export default function AdminPanel() {
 
   // Filtros
   const [filtros, setFiltros] = useState(EMPTY_FILTROS);
+  const [orden, setOrden] = useState('desc');
   const filtrosRef = useRef(EMPTY_FILTROS);
   const debounceRef = useRef(null);
   const [habitaciones, setHabitaciones] = useState([]);
@@ -70,7 +71,7 @@ export default function AdminPanel() {
     const pageNum = Math.max(1, p);
     setLoading(true);
     const offset = (pageNum - 1) * PER_PAGE;
-    const params = { limit: PER_PAGE, offset };
+    const params = { limit: PER_PAGE, offset, orden };
     if (f.nombre) params.nombre = f.nombre;
     if (f.identidad) params.identidad = f.identidad;
     if (f.checkin) params.checkin = f.checkin;
@@ -104,7 +105,7 @@ export default function AdminPanel() {
   // Fetch habitaciones for filter dropdown
   useEffect(() => {
     getHabitaciones()
-      .then((data) => setHabitaciones(data || []))
+      .then((data) => setHabitaciones((data && data.habitaciones) || []))
       .catch(() => setHabitaciones([]));
   }, []);
 
@@ -242,8 +243,24 @@ export default function AdminPanel() {
               >
                 <option value="">Todas</option>
                 {habitaciones.map((h) => (
-                  <option key={h} value={h}>{h}</option>
+                  <option key={h.id} value={h.nombre}>{h.nombre}</option>
                 ))}
+              </select>
+            </div>
+            {/* Orden */}
+            <div className="sm:w-32 flex-shrink-0">
+              <label className="block text-[10px] font-semibold text-dark/50 uppercase tracking-wide mb-1">Orden</label>
+              <select
+                value={orden}
+                onChange={(e) => {
+                  setOrden(e.target.value);
+                  loadPage(1, filtrosRef.current);
+                }}
+                className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-colors appearance-none"
+                style={{ minHeight: 44 }}
+              >
+                <option value="desc">Más reciente</option>
+                <option value="asc">Más antiguo</option>
               </select>
             </div>
             {/* Clear */}

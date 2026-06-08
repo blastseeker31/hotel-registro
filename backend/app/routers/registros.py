@@ -139,6 +139,7 @@ async def listar_registros(
     identidad: Optional[str] = Query(default=None, description="Filtrar por número de identidad / RTN (ILIKE)"),
     checkin: Optional[date] = Query(default=None, description="Filtrar por fecha de check-in exacta"),
     habitacion: Optional[str] = Query(default=None, description="Filtrar por nombre de habitación (ILIKE)"),
+    orden: Optional[str] = Query(default="desc", description="Orden: 'desc' (más reciente primero) o 'asc' (más antiguo primero)"),
     db: AsyncSession = Depends(get_db),
 ):
     # Consulta base con carga eager de habitaciones
@@ -155,7 +156,6 @@ async def listar_registros(
     if checkin:
         stmt = stmt.where(Registro.fecha_checkin == checkin)
     if habitacion:
-        # JOIN con registro_habitaciones y habitaciones para filtrar por nombre
         stmt = (
             stmt.join(
                 RegistroHabitacion,
@@ -168,10 +168,13 @@ async def listar_registros(
             .where(Habitacion.nombre.ilike(f"%{habitacion}%"))
         )
 
-    # Orden y paginación
+    # Orden por número de factura
+    order_col = Registro.numero_factura.desc() if orden == "desc" else Registro.numero_factura.asc()
+
+    # Paginación
     stmt = (
         stmt
-        .order_by(Registro.created_at.desc())
+        .order_by(order_col)
         .offset(offset)
         .limit(limit)
     )
