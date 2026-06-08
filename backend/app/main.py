@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import engine, Base
-from app.routers import registros, ws, catalogos
+from app.routers import registros, ws, catalogos, estadisticas
 from app.models import catalogos as _  # ensure tables created by create_all
 
 app = FastAPI(title="Hotel Registro API")
@@ -18,6 +18,7 @@ app.add_middleware(
 app.include_router(registros.router)
 app.include_router(ws.router)
 app.include_router(catalogos.router)
+app.include_router(estadisticas.router)
 
 
 @app.on_event("startup")

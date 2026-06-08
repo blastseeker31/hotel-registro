@@ -1,6 +1,7 @@
 import { Routes, Route, Link, useLocation } from 'react-router-dom';
 import CaptureForm from './components/CaptureForm';
 import AdminPanel from './components/AdminPanel';
+import Dashboard from './components/Dashboard';
 
 export default function App() {
   const location = useLocation();
@@ -19,6 +20,11 @@ export default function App() {
                 ${location.pathname === '/' ? 'bg-gold text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}>
               Captura
             </Link>
+            <Link to="/dashboard"
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors
+                ${location.pathname === '/dashboard' ? 'bg-gold text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}>
+              Dashboard
+            </Link>
             <Link to="/admin"
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors
                 ${location.pathname === '/admin' ? 'bg-gold text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}>
@@ -31,6 +37,7 @@ export default function App() {
       <main className="flex-1">
         <Routes>
           <Route path="/" element={<CaptureForm />} />
+          <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/admin" element={<AdminPanel />} />
         </Routes>
       </main>

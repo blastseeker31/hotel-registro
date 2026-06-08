@@ -22,8 +22,16 @@ async function request(url, options = {}) {
 }
 
 // Registros
-export const getRegistros = (limit = 7, offset = 0) =>
-  request(`/api/registros/?limit=${limit}&offset=${offset}`);
+export const getRegistros = (params = {}) => {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, val]) => {
+    if (val !== undefined && val !== null && val !== '') {
+      query.append(key, val);
+    }
+  });
+  const qs = query.toString();
+  return request(`/api/registros/${qs ? `?${qs}` : ''}`);
+};
 
 export const getRegistro = (id) =>
   request(`/api/registros/${id}`);

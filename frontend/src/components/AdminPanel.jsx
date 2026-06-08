@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useReducer } from 'react';
+import { useState, useEffect, useCallback, useReducer, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import useWebSocket from '../useWebSocket';
-import { getRegistros, getRegistrosCount } from '../api';
+import { getRegistros, getRegistrosCount, getHabitaciones } from '../api';
 import EditModal from './EditModal';
 import DeleteModal from './DeleteModal';
 
@@ -23,7 +24,11 @@ function registrosReducer(state, action) {
 const METODO_LABELS = { Efectivo: 'EF', Tarjeta: 'TJ', Transferencia: 'TR' };
 const METODO_COLORS = { Efectivo: 'bg-green-100 text-green-700', Tarjeta: 'bg-blue-100 text-blue-700', Transferencia: 'bg-purple-100 text-purple-700' };
 
-const PER_PAGE = 7;
+const PER_PAGE = 4;
+
+const EMPTY_FILTROS = { nombre: '', identidad: '', checkin: '', habitacion: '' };
+
+const hasFiltros = (f) => !!(f.nombre || f.identidad || f.checkin || f.habitacion);
 
 export default function AdminPanel() {
   const [registros, dispatch] = useReducer(registrosReducer, []);
@@ -33,6 +38,12 @@ export default function AdminPanel() {
   const [error, setError] = useState(null);
   const [editRegistro, setEditRegistro] = useState(null);
   const [deleteRegistro, setDeleteRegistro] = useState(null);
+
+  // Filtros
+  const [filtros, setFiltros] = useState(EMPTY_FILTROS);
+  const filtrosRef = useRef(EMPTY_FILTROS);
+  const debounceRef = useRef(null);
+  const [habitaciones, setHabitaciones] = useState([]);
 
   const handleWsMessage = useCallback((data) => {
     switch (data.tipo) {
@@ -54,24 +65,86 @@ export default function AdminPanel() {
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PER_PAGE));
 
-  const loadPage = useCallback((p) => {
-    const pageNum = Math.max(1, Math.min(p, totalPages || 1));
+  const loadPage = useCallback((p, fOverride) => {
+    const f = fOverride !== undefined ? fOverride : filtrosRef.current;
+    const pageNum = Math.max(1, p);
     setLoading(true);
     const offset = (pageNum - 1) * PER_PAGE;
-    Promise.all([
-      getRegistros(PER_PAGE, offset),
-      getRegistrosCount(),
-    ])
+    const params = { limit: PER_PAGE, offset };
+    if (f.nombre) params.nombre = f.nombre;
+    if (f.identidad) params.identidad = f.identidad;
+    if (f.checkin) params.checkin = f.checkin;
+    if (f.habitacion) params.habitacion = f.habitacion;
+
+    const promises = [getRegistros(params)];
+    if (!hasFiltros(f)) {
+      promises.push(getRegistrosCount());
+    }
+
+    Promise.all(promises)
       .then(([data, count]) => {
         dispatch({ type: 'SET', payload: data || [] });
-        setTotalCount(count);
+        if (!hasFiltros(f)) {
+          setTotalCount(count);
+        } else {
+          // With filters: if fewer than PER_PAGE results, that's the last page
+          const hasMore = (data?.length || 0) === PER_PAGE;
+          const filteredCount = (pageNum - 1) * PER_PAGE + (data?.length || 0);
+          setTotalCount(hasMore ? filteredCount + 1 : filteredCount);
+        }
         setPage(pageNum);
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [totalPages]);
+  }, []);
+
+  // Keep filtrosRef in sync
+  useEffect(() => { filtrosRef.current = filtros; }, [filtros]);
+
+  // Fetch habitaciones for filter dropdown
+  useEffect(() => {
+    getHabitaciones()
+      .then((data) => setHabitaciones(data || []))
+      .catch(() => setHabitaciones([]));
+  }, []);
 
   useEffect(() => { loadPage(1); }, []);
+
+  // Filter handlers
+  const applyFiltros = useCallback((newFiltros) => {
+    setFiltros(newFiltros);
+    filtrosRef.current = newFiltros;
+    loadPage(1, newFiltros);
+  }, [loadPage]);
+
+  const handleTextFilter = useCallback((field, value) => {
+    const newFiltros = { ...filtrosRef.current, [field]: value };
+    setFiltros(newFiltros);
+    filtrosRef.current = newFiltros;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      loadPage(1, newFiltros);
+    }, 300);
+  }, [loadPage]);
+
+  const handleTextKeyDown = useCallback((e, field) => {
+    if (e.key === 'Enter') {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      loadPage(1, filtrosRef.current);
+    }
+  }, [loadPage]);
+
+  const handleImmediateFilter = useCallback((field, value) => {
+    const newFiltros = { ...filtrosRef.current, [field]: value };
+    setFiltros(newFiltros);
+    filtrosRef.current = newFiltros;
+    loadPage(1, newFiltros);
+  }, [loadPage]);
+
+  const clearFilters = useCallback(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    applyFiltros(EMPTY_FILTROS);
+  }, [applyFiltros]);
 
   const fmtDate = (d) => {
     if (!d) return '—';
@@ -101,6 +174,10 @@ export default function AdminPanel() {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <Link to="/dashboard"
+              className="text-xs font-medium px-3 py-1.5 rounded-full bg-gold/80 text-white hover:bg-gold transition-colors">
+              Dashboard
+            </Link>
             <span className="bg-white/10 text-white text-xs font-medium px-3 py-1.5 rounded-full">
               {totalCount} registros
             </span>
@@ -109,6 +186,76 @@ export default function AdminPanel() {
               <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'}`} />
               {connected ? 'Conectado' : 'Desconectado'}
             </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-150 overflow-hidden mb-4">
+        <div className="bg-gray-50/50 px-4 py-3 sm:px-5 sm:py-3.5">
+          <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-end flex-wrap">
+            {/* Nombre */}
+            <div className="flex-1 min-w-0">
+              <label className="block text-[10px] font-semibold text-dark/50 uppercase tracking-wide mb-1">Nombre</label>
+              <input
+                type="text"
+                placeholder="Buscar por nombre..."
+                value={filtros.nombre}
+                onChange={(e) => handleTextFilter('nombre', e.target.value)}
+                onKeyDown={(e) => handleTextKeyDown(e, 'nombre')}
+                className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-colors"
+                style={{ minHeight: 44 }}
+              />
+            </div>
+            {/* Identidad */}
+            <div className="flex-1 min-w-0">
+              <label className="block text-[10px] font-semibold text-dark/50 uppercase tracking-wide mb-1">Identidad</label>
+              <input
+                type="text"
+                placeholder="ID / Pasaporte..."
+                value={filtros.identidad}
+                onChange={(e) => handleTextFilter('identidad', e.target.value)}
+                onKeyDown={(e) => handleTextKeyDown(e, 'identidad')}
+                className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-colors"
+                style={{ minHeight: 44 }}
+              />
+            </div>
+            {/* Check-in */}
+            <div className="sm:w-40 flex-shrink-0">
+              <label className="block text-[10px] font-semibold text-dark/50 uppercase tracking-wide mb-1">Check‑in</label>
+              <input
+                type="date"
+                value={filtros.checkin}
+                onChange={(e) => handleImmediateFilter('checkin', e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-colors"
+                style={{ minHeight: 44 }}
+              />
+            </div>
+            {/* Habitación */}
+            <div className="sm:w-44 flex-shrink-0">
+              <label className="block text-[10px] font-semibold text-dark/50 uppercase tracking-wide mb-1">Habitación</label>
+              <select
+                value={filtros.habitacion}
+                onChange={(e) => handleImmediateFilter('habitacion', e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-colors appearance-none"
+                style={{ minHeight: 44 }}
+              >
+                <option value="">Todas</option>
+                {habitaciones.map((h) => (
+                  <option key={h} value={h}>{h}</option>
+                ))}
+              </select>
+            </div>
+            {/* Clear */}
+            <div className="flex items-end sm:self-end">
+              <button
+                onClick={clearFilters}
+                className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-dark/60 hover:text-dark bg-white border border-gray-200 hover:bg-gray-100 rounded-lg transition-colors active:scale-95"
+                style={{ minHeight: 44, minWidth: 44 }}
+              >
+                Limpiar filtros
+              </button>
+            </div>
           </div>
         </div>
       </div>

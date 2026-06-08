@@ -1,4 +1,5 @@
-from typing import List
+from typing import List, Optional
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func, delete
@@ -134,15 +135,48 @@ async def crear_registro(
 async def listar_registros(
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
+    nombre: Optional[str] = Query(default=None, description="Filtrar por nombre del cliente (ILIKE)"),
+    identidad: Optional[str] = Query(default=None, description="Filtrar por número de identidad / RTN (ILIKE)"),
+    checkin: Optional[date] = Query(default=None, description="Filtrar por fecha de check-in exacta"),
+    habitacion: Optional[str] = Query(default=None, description="Filtrar por nombre de habitación (ILIKE)"),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
+    # Consulta base con carga eager de habitaciones
+    stmt = (
         select(Registro)
         .options(selectinload(Registro.habitaciones))
+    )
+
+    # Filtros opcionales combinados con AND
+    if nombre:
+        stmt = stmt.where(Registro.nombre_cliente.ilike(f"%{nombre}%"))
+    if identidad:
+        stmt = stmt.where(Registro.rtn_id.ilike(f"%{identidad}%"))
+    if checkin:
+        stmt = stmt.where(Registro.fecha_checkin == checkin)
+    if habitacion:
+        # JOIN con registro_habitaciones y habitaciones para filtrar por nombre
+        stmt = (
+            stmt.join(
+                RegistroHabitacion,
+                RegistroHabitacion.registro_id == Registro.id,
+            )
+            .join(
+                Habitacion,
+                Habitacion.id == RegistroHabitacion.habitacion_id,
+            )
+            .where(Habitacion.nombre.ilike(f"%{habitacion}%"))
+        )
+
+    # Orden y paginación
+    stmt = (
+        stmt
         .order_by(Registro.created_at.desc())
         .offset(offset)
         .limit(limit)
     )
+
+    result = await db.execute(stmt)
     registros = result.scalars().unique().all()
     return [_registro_to_response(r) for r in registros]
 
