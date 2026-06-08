@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional, Literal
+from typing import Optional, Literal, List
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -22,7 +22,7 @@ class RegistroBase(BaseModel):
     numero_identidad: Optional[str] = Field(default=None, max_length=50)
     nacionalidad: str = Field(..., min_length=1, max_length=100)
     procedencia: str = Field(..., min_length=1, max_length=100)
-    nombre_habitacion: str = Field(..., min_length=1, max_length=100)
+    nombre_habitacion: str = ""
     numero_personas: int = Field(..., ge=1)
     total: Decimal = Field(..., max_digits=10, decimal_places=2, gt=0)
     metodo_pago: Literal["Efectivo", "Tarjeta", "Transferencia"]
@@ -44,7 +44,6 @@ class RegistroBase(BaseModel):
             return None
         if not isinstance(v, str):
             return v
-        # Remove hyphens and spaces
         cleaned = re.sub(r"[-\s]", "", v)
         if not cleaned:
             return None
@@ -55,11 +54,9 @@ class RegistroBase(BaseModel):
         tipo = self.tipo_identidad
         num = self.numero_identidad
 
-        # Si no hay tipo, no se valida el número
         if tipo is None:
             return self
 
-        # Si hay tipo pero no número → error (excepto si el número es opcional)
         if num is None:
             return self
 
@@ -76,7 +73,6 @@ class RegistroBase(BaseModel):
                     f"Longitud actual: {len(num)}"
                 )
         elif tipo in ("Pasaporte", "ID Extranjera"):
-            # Alfanumérico, sin restricción de longitud (mínimo 3 caracteres)
             if len(num) < 3:
                 raise ValueError(
                     f"{tipo} debe tener al menos 3 caracteres"
@@ -102,7 +98,7 @@ class RegistroBase(BaseModel):
 
 
 class RegistroCreate(RegistroBase):
-    pass
+    habitaciones_ids: List[int] = Field(..., min_length=1, max_length=4)
 
 
 class RegistroUpdate(BaseModel):
@@ -123,6 +119,7 @@ class RegistroUpdate(BaseModel):
     estado_registro: Optional[Literal["Completado", "Anulado"]] = Field(
         default=None, alias="estado", alias_priority=1
     )
+    habitaciones_ids: Optional[List[int]] = Field(default=None, min_length=1, max_length=4)
 
     @field_validator("nombre_cliente")
     @classmethod
@@ -155,6 +152,7 @@ class RegistroResponse(RegistroBase):
     id: int
     estado_registro: str = Field(default="Completado")
     created_at: datetime
+    habitaciones: List[str] = Field(default_factory=list)
 
     class Config:
         from_attributes = True

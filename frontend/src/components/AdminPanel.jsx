@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useReducer } from 'react';
 import useWebSocket from '../useWebSocket';
-import { getRegistros } from '../api';
+import { getRegistros, getRegistrosCount } from '../api';
 import EditModal from './EditModal';
 import DeleteModal from './DeleteModal';
 
@@ -25,6 +25,7 @@ const METODO_COLORS = { Efectivo: 'bg-green-100 text-green-700', Tarjeta: 'bg-bl
 
 export default function AdminPanel() {
   const [registros, dispatch] = useReducer(registrosReducer, []);
+  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [editRegistro, setEditRegistro] = useState(null);
@@ -34,12 +35,14 @@ export default function AdminPanel() {
     switch (data.tipo) {
       case 'nuevo_registro':
         dispatch({ type: 'INSERT_FRONT', payload: data.registro });
+        setTotalCount((c) => c + 1);
         break;
       case 'registro_actualizado':
         dispatch({ type: 'UPDATE', payload: data.registro });
         break;
       case 'registro_eliminado':
         dispatch({ type: 'DELETE', payload: data.registro_id });
+        setTotalCount((c) => Math.max(0, c - 1));
         break;
     }
   }, []);
@@ -48,11 +51,15 @@ export default function AdminPanel() {
 
   useEffect(() => {
     setLoading(true);
-    getRegistros(100)
-      .then((data) => {
+    Promise.all([
+      getRegistros(100),
+      getRegistrosCount(),
+    ])
+      .then(([data, count]) => {
         const list = data || [];
         list.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
         dispatch({ type: 'SET', payload: list });
+        setTotalCount(count);
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
@@ -87,7 +94,7 @@ export default function AdminPanel() {
           </div>
           <div className="flex items-center gap-3">
             <span className="bg-white/10 text-white text-xs font-medium px-3 py-1.5 rounded-full">
-              {registros.length} registros
+              {totalCount} registros
             </span>
             <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full
               ${connected ? 'bg-emerald-500/15 text-emerald-400' : 'bg-red-500/15 text-red-400'}`}>
@@ -152,7 +159,7 @@ export default function AdminPanel() {
                   <span className="text-dark font-semibold">{r.noches}n</span>
                 </div>
                 <div className="flex items-center justify-between pt-1 border-t border-gray-100">
-                  <span className="text-xs text-gray-500">{r.nombre_habitacion} &middot; {r.numero_personas}p</span>
+                  <span className="text-xs text-gray-500">{r.habitaciones?.join(' + ') || r.nombre_habitacion} &middot; {r.numero_personas}p</span>
                   <span className="font-bold text-dark">{fmtMoney(r.total)}</span>
                 </div>
                 <div className="flex gap-2 pt-2">
@@ -204,7 +211,7 @@ export default function AdminPanel() {
                         <p className="text-xs text-gray-400 mt-0.5">{r.noches} noches &middot; {r.numero_personas}p</p>
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className="text-dark text-xs">{r.nombre_habitacion}</span>
+                        <span className="text-dark text-xs">{r.habitaciones?.join(' + ') || r.nombre_habitacion}</span>
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         <span className="font-semibold text-dark">{fmtMoney(r.total)}</span>

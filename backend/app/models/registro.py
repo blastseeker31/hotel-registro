@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, Date, Numeric, DateTime
+from sqlalchemy import Column, Integer, String, Date, Numeric, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -23,3 +24,22 @@ class Registro(Base):
     estado_registro = Column(String(20), default="Completado", nullable=False)
     noches = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    habitaciones = relationship("RegistroHabitacion", back_populates="registro", cascade="all, delete-orphan")
+
+
+class RegistroHabitacion(Base):
+    __tablename__ = "registro_habitaciones"
+    __table_args__ = (
+        UniqueConstraint("registro_id", "habitacion_id", name="uq_registro_habitacion"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    registro_id = Column(Integer, ForeignKey("registros.id", ondelete="CASCADE"), nullable=False)
+    habitacion_id = Column(Integer, ForeignKey("habitaciones.id", ondelete="RESTRICT"), nullable=False)
+
+    registro = relationship("Registro", back_populates="habitaciones")
+    habitacion = relationship("Habitacion", lazy="joined")
+
+
+from app.models.catalogos import Habitacion

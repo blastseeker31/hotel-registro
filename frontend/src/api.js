@@ -45,6 +45,10 @@ export const deleteRegistro = (id) =>
     method: 'DELETE',
   }).then(() => true);
 
+// Count
+export const getRegistrosCount = () =>
+  request('/api/registros/count');
+
 // Catálogos
 export const getNacionalidades = () =>
   request('/api/catalogos/nacionalidades');

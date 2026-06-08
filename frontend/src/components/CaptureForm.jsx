@@ -26,7 +26,8 @@ const initialForm = {
   numero_identidad: '',
   nacionalidad: 'Honduras',
   procedencia: '',
-  nombre_habitacion: '',
+  cantidad_habitaciones: '1',
+  habitaciones_ids: [''],
   numero_personas: '1',
   total: '',
   metodo_pago: 'Efectivo',
@@ -49,7 +50,8 @@ export default function CaptureForm() {
       .catch(() => {});
     getHabitaciones()
       .then((data) => {
-        setHabitaciones(data.habitaciones || data || []);
+        const list = data.habitaciones || data || [];
+        setHabitaciones(list);
       })
       .catch(() => {});
   }, []);
@@ -64,13 +66,30 @@ export default function CaptureForm() {
   const updateField = (field, value) => {
     setForm((prev) => {
       const next = { ...prev, [field]: value };
-      // Limpiar numero_identidad al cambiar tipo
       if (field === 'tipo_identidad' && value !== prev.tipo_identidad) {
         next.numero_identidad = '';
+      }
+      if (field === 'cantidad_habitaciones') {
+        const cant = parseInt(value) || 1;
+        const current = prev.habitaciones_ids || [''];
+        if (cant > current.length) {
+          next.habitaciones_ids = [...current, ...Array(cant - current.length).fill('')];
+        } else {
+          next.habitaciones_ids = current.slice(0, cant);
+        }
       }
       return next;
     });
     setErrors((prev) => ({ ...prev, [field]: undefined }));
+  };
+
+  const updateHabitacion = (index, value) => {
+    setForm((prev) => {
+      const ids = [...(prev.habitaciones_ids || [''])];
+      ids[index] = value;
+      return { ...prev, habitaciones_ids: ids };
+    });
+    setErrors((prev) => ({ ...prev, [`hab_${index}`]: undefined }));
   };
 
   const idPlaceholder = () => {
@@ -101,14 +120,6 @@ export default function CaptureForm() {
     }
   };
 
-  const idPattern = () => {
-    switch (form.tipo_identidad) {
-      case 'ID HN': return '[0-9]*';
-      case 'RTN HN': return '[0-9]*';
-      default: return undefined;
-    }
-  };
-
   const validate = () => {
     const e = {};
     if (!/^\d{4}$/.test(form.factura_digits))
@@ -125,9 +136,19 @@ export default function CaptureForm() {
       e.numero_identidad = 'ID HN debe tener 13 dígitos';
     if (form.tipo_identidad === 'RTN HN' && form.numero_identidad && form.numero_identidad.replace(/\D/g, '').length !== 14)
       e.numero_identidad = 'RTN HN debe tener 14 dígitos';
+    (form.habitaciones_ids || []).forEach((hid, i) => {
+      if (!hid) {
+        e[`hab_${i}`] = 'Seleccione una habitación';
+      } else {
+        // Verificar duplicados
+        const dupes = form.habitaciones_ids.filter((x, j) => x === hid && j < i);
+        if (dupes.length > 0) {
+          e[`hab_${i}`] = 'Habitación duplicada';
+        }
+      }
+    });
     if (!form.nacionalidad) e.nacionalidad = 'Requerido';
     if (!form.procedencia) e.procedencia = 'Requerido';
-    if (!form.nombre_habitacion) e.nombre_habitacion = 'Requerido';
     if (!form.numero_personas || parseInt(form.numero_personas) < 1)
       e.numero_personas = 'Mínimo 1';
     if (!form.total || parseFloat(form.total) <= 0)
@@ -153,7 +174,7 @@ export default function CaptureForm() {
         numero_identidad: form.numero_identidad.replace(/[-\s]/g, '').toUpperCase() || undefined,
         nacionalidad: form.nacionalidad,
         procedencia: form.procedencia,
-        nombre_habitacion: form.nombre_habitacion,
+        habitaciones_ids: form.habitaciones_ids.map(Number),
         numero_personas: parseInt(form.numero_personas),
         total: parseFloat(form.total),
         metodo_pago: form.metodo_pago,
@@ -299,7 +320,6 @@ export default function CaptureForm() {
               <input
                 type={idInputMode() === 'numeric' ? 'text' : 'text'}
                 inputMode={idInputMode()}
-                pattern={idPattern()}
                 value={form.numero_identidad}
                 onChange={(e) => {
                   let v = e.target.value;
@@ -319,31 +339,17 @@ export default function CaptureForm() {
             </div>
           )}
 
-          {/* Nacionalidad + Habitacion */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
-                Nacionalidad <span className="text-red-500">*</span>
-              </label>
-              <select value={form.nacionalidad}
-                onChange={(e) => updateField('nacionalidad', e.target.value)}
-                className={selectCls('nacionalidad')}>
-                {nacionalidades.map((n) => (<option key={n} value={n}>{n}</option>))}
-              </select>
-              {errors.nacionalidad && <p className="text-red-500 text-[11px] mt-1 ml-1">{errors.nacionalidad}</p>}
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
-                Habitacion <span className="text-red-500">*</span>
-              </label>
-              <select value={form.nombre_habitacion}
-                onChange={(e) => updateField('nombre_habitacion', e.target.value)}
-                className={selectCls('nombre_habitacion')}>
-                <option value="">Seleccione...</option>
-                {habitaciones.map((h) => (<option key={h} value={h}>{h}</option>))}
-              </select>
-              {errors.nombre_habitacion && <p className="text-red-500 text-[11px] mt-1 ml-1">{errors.nombre_habitacion}</p>}
-            </div>
+          {/* Nacionalidad */}
+          <div>
+            <label className="block text-xs font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
+              Nacionalidad <span className="text-red-500">*</span>
+            </label>
+            <select value={form.nacionalidad}
+              onChange={(e) => updateField('nacionalidad', e.target.value)}
+              className={selectCls('nacionalidad')}>
+              {nacionalidades.map((n) => (<option key={n} value={n}>{n}</option>))}
+            </select>
+            {errors.nacionalidad && <p className="text-red-500 text-[11px] mt-1 ml-1">{errors.nacionalidad}</p>}
           </div>
 
           {/* Procedencia */}
@@ -366,6 +372,41 @@ export default function CaptureForm() {
             </select>
             {errors.procedencia && <p className="text-red-500 text-[11px] mt-1 ml-1">{errors.procedencia}</p>}
           </div>
+
+          {/* Cantidad de habitaciones */}
+          <div>
+            <label className="block text-xs font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
+              Cantidad de habitaciones <span className="text-red-500">*</span>
+            </label>
+            <select value={form.cantidad_habitaciones}
+              onChange={(e) => updateField('cantidad_habitaciones', e.target.value)}
+              className={selectCls('cantidad_habitaciones')}>
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={String(n)}>{n}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Selectores dinámicos de habitación */}
+          {(form.habitaciones_ids || []).map((hid, i) => (
+            <div key={i}>
+              <label className="block text-xs font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
+                Habitación {i + 1} <span className="text-red-500">*</span>
+              </label>
+              <select
+                value={hid}
+                onChange={(e) => updateHabitacion(i, e.target.value)}
+                className={selectCls(`hab_${i}`)}>
+                <option value="">Seleccione...</option>
+                {habitaciones.map((h) => (
+                  <option key={h.id} value={String(h.id)}>{h.nombre}</option>
+                ))}
+              </select>
+              {errors[`hab_${i}`] && (
+                <p className="text-red-500 text-[11px] mt-1 ml-1">{errors[`hab_${i}`]}</p>
+              )}
+            </div>
+          ))}
 
           {/* Personas + Total */}
           <div className="grid grid-cols-2 gap-3">

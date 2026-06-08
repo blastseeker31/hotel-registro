@@ -40,7 +40,7 @@ services:
     container_name: hotel-registro-frontend
     restart: unless-stopped
     ports:
-      - "3000:80"
+      - "100.74.213.128:3000:80"
     depends_on:
       - backend
     networks:

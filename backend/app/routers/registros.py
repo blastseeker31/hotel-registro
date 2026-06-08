@@ -3,10 +3,11 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func, delete
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import ValidationError
+from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.models.registro import Registro
+from app.models.registro import Registro, RegistroHabitacion
+from app.models.catalogos import Habitacion
 from app.schemas.registro import RegistroCreate, RegistroUpdate, RegistroResponse
 from app.services.websocket_manager import manager
 
@@ -15,6 +16,10 @@ router = APIRouter(prefix="/api/registros", tags=["registros"])
 
 def _registro_to_response(registro: Registro) -> RegistroResponse:
     """Convierte modelo DB a response, mapeando rtn_id → numero_identidad."""
+    habitaciones_nombres = [
+        rh.habitacion.nombre for rh in registro.habitaciones
+    ] if registro.habitaciones else [registro.nombre_habitacion] if registro.nombre_habitacion else []
+
     data = {
         "id": registro.id,
         "numero_factura": registro.numero_factura,
@@ -32,8 +37,43 @@ def _registro_to_response(registro: Registro) -> RegistroResponse:
         "noches": registro.noches,
         "estado_registro": registro.estado_registro,
         "created_at": registro.created_at,
+        "habitaciones": habitaciones_nombres,
     }
     return RegistroResponse.model_validate(data)
+
+
+async def _sync_habitaciones(
+    db: AsyncSession,
+    registro: Registro,
+    habitaciones_ids: List[int],
+) -> str:
+    """Reemplaza las habitaciones del registro y devuelve el nombre de la primera."""
+    # Validar que los IDs existen
+    result = await db.execute(
+        select(Habitacion).where(Habitacion.id.in_(habitaciones_ids))
+    )
+    habitaciones = {h.id: h for h in result.scalars().all()}
+    
+    missing = set(habitaciones_ids) - set(habitaciones.keys())
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Habitaciones no encontradas: {sorted(missing)}",
+        )
+
+    # Eliminar relaciones existentes
+    await db.execute(
+        delete(RegistroHabitacion).where(RegistroHabitacion.registro_id == registro.id)
+    )
+
+    # Crear nuevas relaciones
+    for hid in habitaciones_ids:
+        db.add(RegistroHabitacion(registro_id=registro.id, habitacion_id=hid))
+
+    await db.flush()
+
+    # Devolver nombre de la primera habitación
+    return habitaciones[habitaciones_ids[0]].nombre
 
 
 @router.post("/", response_model=RegistroResponse, status_code=201)
@@ -41,6 +81,14 @@ async def crear_registro(
     payload: RegistroCreate,
     db: AsyncSession = Depends(get_db),
 ):
+    # Resolver nombre de la primera habitación
+    result = await db.execute(
+        select(Habitacion.nombre).where(Habitacion.id == payload.habitaciones_ids[0])
+    )
+    primer_nombre = result.scalar_one_or_none()
+    if primer_nombre is None:
+        raise HTTPException(status_code=422, detail="Primera habitación no encontrada")
+
     registro = Registro(
         numero_factura=payload.numero_factura,
         fecha_checkin=payload.fecha_checkin,
@@ -50,15 +98,28 @@ async def crear_registro(
         rtn_id=payload.numero_identidad,
         nacionalidad=payload.nacionalidad,
         procedencia=payload.procedencia,
-        nombre_habitacion=payload.nombre_habitacion,
+        nombre_habitacion=primer_nombre,
         numero_personas=payload.numero_personas,
         total=payload.total,
         metodo_pago=payload.metodo_pago,
         noches=payload.noches,
     )
     db.add(registro)
+    await db.flush()
+
+    # Crear relaciones de habitaciones
+    await _sync_habitaciones(db, registro, payload.habitaciones_ids)
+
     await db.commit()
     await db.refresh(registro)
+
+    # Recargar con relaciones
+    result = await db.execute(
+        select(Registro)
+        .options(selectinload(Registro.habitaciones))
+        .where(Registro.id == registro.id)
+    )
+    registro = result.scalar_one()
 
     response = _registro_to_response(registro)
     await manager.broadcast({
@@ -77,12 +138,21 @@ async def listar_registros(
 ):
     result = await db.execute(
         select(Registro)
+        .options(selectinload(Registro.habitaciones))
         .order_by(Registro.created_at.desc())
         .offset(offset)
         .limit(limit)
     )
-    registros = result.scalars().all()
+    registros = result.scalars().unique().all()
     return [_registro_to_response(r) for r in registros]
+
+
+@router.get("/count", response_model=int)
+async def contar_registros(
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(func.count(Registro.id)))
+    return result.scalar()
 
 
 @router.get("/{registro_id}", response_model=RegistroResponse)
@@ -90,7 +160,11 @@ async def obtener_registro(
     registro_id: int,
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Registro).where(Registro.id == registro_id))
+    result = await db.execute(
+        select(Registro)
+        .options(selectinload(Registro.habitaciones))
+        .where(Registro.id == registro_id)
+    )
     registro = result.scalar_one_or_none()
     if registro is None:
         raise HTTPException(status_code=404, detail="Registro no encontrado")
@@ -103,7 +177,11 @@ async def actualizar_registro(
     payload: RegistroUpdate,
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Registro).where(Registro.id == registro_id))
+    result = await db.execute(
+        select(Registro)
+        .options(selectinload(Registro.habitaciones))
+        .where(Registro.id == registro_id)
+    )
     registro = result.scalar_one_or_none()
     if registro is None:
         raise HTTPException(status_code=404, detail="Registro no encontrado")
@@ -117,6 +195,9 @@ async def actualizar_registro(
     # Mapear numero_identidad → rtn_id para la DB
     if "numero_identidad" in update_data:
         update_data["rtn_id"] = update_data.pop("numero_identidad")
+
+    # Extraer habitaciones_ids antes de iterar
+    habitaciones_ids = update_data.pop("habitaciones_ids", None)
 
     # Merge with existing dates for validation
     fecha_checkin = update_data.get("fecha_checkin", registro.fecha_checkin)
@@ -133,6 +214,11 @@ async def actualizar_registro(
 
     for field, value in update_data.items():
         setattr(registro, field, value)
+
+    # Sincronizar habitaciones si se enviaron
+    if habitaciones_ids:
+        primer_nombre = await _sync_habitaciones(db, registro, habitaciones_ids)
+        registro.nombre_habitacion = primer_nombre
 
     await db.commit()
     await db.refresh(registro)

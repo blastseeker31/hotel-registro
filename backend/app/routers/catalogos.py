@@ -33,12 +33,12 @@ async def listar_nacionalidades(db: AsyncSession = Depends(get_db)):
 
 @router.get("/habitaciones")
 async def listar_habitaciones(db: AsyncSession = Depends(get_db)):
-    """Retorna la lista de habitaciones disponibles."""
+    """Retorna la lista de habitaciones disponibles con id y nombre."""
     result = await db.execute(
-        select(Habitacion.nombre).order_by(Habitacion.orden)
+        select(Habitacion.id, Habitacion.nombre).order_by(Habitacion.orden)
     )
-    nombres = [row[0] for row in result.all()]
-    return {"habitaciones": nombres}
+    items = [{"id": row[0], "nombre": row[1]} for row in result.all()]
+    return {"habitaciones": items}
 
 
 @router.get("/procedencias")

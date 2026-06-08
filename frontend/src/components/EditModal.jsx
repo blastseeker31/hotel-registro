@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { updateRegistro, getNacionalidades, getHabitaciones } from '../api';
 
 const DEPARTAMENTOS_HN = [
@@ -26,11 +26,25 @@ export default function EditModal({ registro, onClose, onUpdated }) {
   const [error, setError] = useState(null);
   const [errors, setErrors] = useState({});
 
+  // Mapa nombre → id para resolver habitaciones existentes
+  const habNameToId = useMemo(() => {
+    const map = {};
+    habitaciones.forEach((h) => { map[h.nombre] = h.id; });
+    return map;
+  }, [habitaciones]);
+
   useEffect(() => {
-    // Extraer los 4 dígitos variables del número de factura completo
     const factura = registro.numero_factura || '';
-    // Formato: 000-001-01-0001XXXX → extraer XXXX
     const m = factura.match(/\d{4}$/);
+
+    // Resolver habitaciones existentes a IDs
+    const habitacionesReg = registro.habitaciones || [];
+    const habitacionesIds = habitacionesReg.length > 0
+      ? habitacionesReg.map((nombre) => String(habNameToId[nombre] || '')).filter(Boolean)
+      : registro.nombre_habitacion
+        ? [String(habNameToId[registro.nombre_habitacion] || '')].filter(Boolean)
+        : [''];
+
     setForm({
       factura_digits: m ? m[0] : '',
       fecha_checkin: registro.fecha_checkin ? registro.fecha_checkin.split('T')[0] : '',
@@ -40,13 +54,14 @@ export default function EditModal({ registro, onClose, onUpdated }) {
       numero_identidad: registro.numero_identidad || '',
       nacionalidad: registro.nacionalidad || 'Honduras',
       procedencia: registro.procedencia || '',
-      nombre_habitacion: registro.nombre_habitacion || '',
+      cantidad_habitaciones: String(Math.max(1, habitacionesIds.length)),
+      habitaciones_ids: habitacionesIds.length > 0 ? habitacionesIds : [''],
       numero_personas: String(registro.numero_personas || 1),
       total: registro.total != null ? String(registro.total) : '',
       metodo_pago: registro.metodo_pago || 'Efectivo',
       estado: registro.estado_registro || 'Completado',
     });
-  }, [registro]);
+  }, [registro, habNameToId]);
 
   useEffect(() => {
     getNacionalidades()
@@ -73,9 +88,27 @@ export default function EditModal({ registro, onClose, onUpdated }) {
       if (f === 'tipo_identidad' && v !== prev.tipo_identidad) {
         next.numero_identidad = '';
       }
+      if (f === 'cantidad_habitaciones') {
+        const cant = parseInt(v) || 1;
+        const current = prev.habitaciones_ids || [''];
+        if (cant > current.length) {
+          next.habitaciones_ids = [...current, ...Array(cant - current.length).fill('')];
+        } else {
+          next.habitaciones_ids = current.slice(0, cant);
+        }
+      }
       return next;
     });
     setErrors((prev) => ({ ...prev, [f]: undefined }));
+  };
+
+  const updateHabitacion = (index, value) => {
+    setForm((prev) => {
+      const ids = [...(prev.habitaciones_ids || [''])];
+      ids[index] = value;
+      return { ...prev, habitaciones_ids: ids };
+    });
+    setErrors((prev) => ({ ...prev, [`hab_${index}`]: undefined }));
   };
 
   const idPlaceholder = () => {
@@ -121,9 +154,18 @@ export default function EditModal({ registro, onClose, onUpdated }) {
       e.numero_identidad = 'ID HN debe tener 13 digitos';
     if (form.tipo_identidad === 'RTN HN' && form.numero_identidad && form.numero_identidad.replace(/\D/g, '').length !== 14)
       e.numero_identidad = 'RTN HN debe tener 14 digitos';
+    (form.habitaciones_ids || []).forEach((hid, i) => {
+      if (!hid) {
+        e[`hab_${i}`] = 'Seleccione una habitación';
+      } else {
+        const dupes = form.habitaciones_ids.filter((x, j) => x === hid && j < i);
+        if (dupes.length > 0) {
+          e[`hab_${i}`] = 'Habitación duplicada';
+        }
+      }
+    });
     if (!form.nacionalidad) e.nacionalidad = 'Requerido';
     if (!form.procedencia) e.procedencia = 'Requerido';
-    if (!form.nombre_habitacion) e.nombre_habitacion = 'Requerido';
     if (!form.numero_personas || parseInt(form.numero_personas) < 1)
       e.numero_personas = 'Minimo 1';
     if (!form.total || parseFloat(form.total) <= 0)
@@ -148,7 +190,7 @@ export default function EditModal({ registro, onClose, onUpdated }) {
         numero_identidad: form.numero_identidad.replace(/[-\s]/g, '').toUpperCase() || undefined,
         nacionalidad: form.nacionalidad,
         procedencia: form.procedencia,
-        nombre_habitacion: form.nombre_habitacion,
+        habitaciones_ids: form.habitaciones_ids.map(Number),
         numero_personas: parseInt(form.numero_personas),
         total: parseFloat(form.total),
         metodo_pago: form.metodo_pago,
@@ -316,29 +358,16 @@ export default function EditModal({ registro, onClose, onUpdated }) {
             </div>
           )}
 
-          {/* Nacionalidad + Habitacion */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
-                Nacionalidad <span className="text-red-500">*</span>
-              </label>
-              <select value={form.nacionalidad}
-                onChange={(e) => updateField('nacionalidad', e.target.value)}
-                className={selectCls('nacionalidad')}>
-                {nacionalidades.map((n) => (<option key={n} value={n}>{n}</option>))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
-                Habitacion <span className="text-red-500">*</span>
-              </label>
-              <select value={form.nombre_habitacion}
-                onChange={(e) => updateField('nombre_habitacion', e.target.value)}
-                className={selectCls('nombre_habitacion')}>
-                <option value="">Seleccione...</option>
-                {habitaciones.map((h) => (<option key={h} value={h}>{h}</option>))}
-              </select>
-            </div>
+          {/* Nacionalidad */}
+          <div>
+            <label className="block text-[11px] font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
+              Nacionalidad <span className="text-red-500">*</span>
+            </label>
+            <select value={form.nacionalidad}
+              onChange={(e) => updateField('nacionalidad', e.target.value)}
+              className={selectCls('nacionalidad')}>
+              {nacionalidades.map((n) => (<option key={n} value={n}>{n}</option>))}
+            </select>
           </div>
 
           {/* Procedencia */}
@@ -360,6 +389,41 @@ export default function EditModal({ registro, onClose, onUpdated }) {
               </optgroup>
             </select>
           </div>
+
+          {/* Cantidad de habitaciones */}
+          <div>
+            <label className="block text-[11px] font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
+              Cantidad de habitaciones <span className="text-red-500">*</span>
+            </label>
+            <select value={form.cantidad_habitaciones}
+              onChange={(e) => updateField('cantidad_habitaciones', e.target.value)}
+              className={selectCls('cantidad_habitaciones')}>
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={String(n)}>{n}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Selectores dinámicos */}
+          {(form.habitaciones_ids || []).map((hid, i) => (
+            <div key={i}>
+              <label className="block text-[11px] font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
+                Habitacion {i + 1} <span className="text-red-500">*</span>
+              </label>
+              <select
+                value={hid}
+                onChange={(e) => updateHabitacion(i, e.target.value)}
+                className={selectCls(`hab_${i}`)}>
+                <option value="">Seleccione...</option>
+                {habitaciones.map((h) => (
+                  <option key={h.id} value={String(h.id)}>{h.nombre}</option>
+                ))}
+              </select>
+              {errors[`hab_${i}`] && (
+                <p className="text-red-500 text-[11px] mt-1 ml-1">{errors[`hab_${i}`]}</p>
+              )}
+            </div>
+          ))}
 
           {/* Personas + Total */}
           <div className="grid grid-cols-2 gap-3">
