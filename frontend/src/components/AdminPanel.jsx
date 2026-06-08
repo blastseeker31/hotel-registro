@@ -253,8 +253,11 @@ export default function AdminPanel() {
               <select
                 value={orden}
                 onChange={(e) => {
-                  setOrden(e.target.value);
-                  loadPage(1, filtrosRef.current);
+                  const newOrden = e.target.value;
+                  setOrden(newOrden);
+                  // "Más antiguo" → última página; "Más reciente" → primera
+                  const targetPage = newOrden === 'asc' ? totalPages : 1;
+                  loadPage(targetPage, filtrosRef.current);
                 }}
                 className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-colors appearance-none"
                 style={{ minHeight: 44 }}
