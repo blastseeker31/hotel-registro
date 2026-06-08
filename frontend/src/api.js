@@ -22,8 +22,8 @@ async function request(url, options = {}) {
 }
 
 // Registros
-export const getRegistros = (limit = 100) =>
-  request(`/api/registros/?limit=${limit}`);
+export const getRegistros = (limit = 7, offset = 0) =>
+  request(`/api/registros/?limit=${limit}&offset=${offset}`);
 
 export const getRegistro = (id) =>
   request(`/api/registros/${id}`);

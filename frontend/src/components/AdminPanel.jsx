@@ -23,9 +23,12 @@ function registrosReducer(state, action) {
 const METODO_LABELS = { Efectivo: 'EF', Tarjeta: 'TJ', Transferencia: 'TR' };
 const METODO_COLORS = { Efectivo: 'bg-green-100 text-green-700', Tarjeta: 'bg-blue-100 text-blue-700', Transferencia: 'bg-purple-100 text-purple-700' };
 
+const PER_PAGE = 7;
+
 export default function AdminPanel() {
   const [registros, dispatch] = useReducer(registrosReducer, []);
   const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [editRegistro, setEditRegistro] = useState(null);
@@ -49,21 +52,26 @@ export default function AdminPanel() {
 
   const { connected } = useWebSocket(handleWsMessage);
 
-  useEffect(() => {
+  const totalPages = Math.max(1, Math.ceil(totalCount / PER_PAGE));
+
+  const loadPage = useCallback((p) => {
+    const pageNum = Math.max(1, Math.min(p, totalPages || 1));
     setLoading(true);
+    const offset = (pageNum - 1) * PER_PAGE;
     Promise.all([
-      getRegistros(100),
+      getRegistros(PER_PAGE, offset),
       getRegistrosCount(),
     ])
       .then(([data, count]) => {
-        const list = data || [];
-        list.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-        dispatch({ type: 'SET', payload: list });
+        dispatch({ type: 'SET', payload: data || [] });
         setTotalCount(count);
+        setPage(pageNum);
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [totalPages]);
+
+  useEffect(() => { loadPage(1); }, []);
 
   const fmtDate = (d) => {
     if (!d) return '—';
@@ -242,6 +250,31 @@ export default function AdminPanel() {
             </div>
           </div>
         </>
+      )}
+
+      {/* Paginacion */}
+      {!loading && totalCount > PER_PAGE && (
+        <div className="flex items-center justify-center gap-4 mt-4">
+          <button
+            onClick={() => loadPage(page - 1)}
+            disabled={page <= 1}
+            className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium text-dark/70 
+                       hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            style={{ minHeight: 40, minWidth: 44 }}>
+            ← Anterior
+          </button>
+          <span className="text-sm text-dark/60 font-medium">
+            Página {page} de {totalPages}
+          </span>
+          <button
+            onClick={() => loadPage(page + 1)}
+            disabled={page >= totalPages}
+            className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium text-dark/70 
+                       hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            style={{ minHeight: 40, minWidth: 44 }}>
+            Siguiente →
+          </button>
+        </div>
       )}
 
       {/* Modals */}
