@@ -9,7 +9,7 @@ class Registro(Base):
     __tablename__ = "registros"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    numero_factura = Column(String(20), nullable=False)
+    numero_factura = Column(String(20), nullable=False, unique=True)
     fecha_checkin = Column(Date, nullable=False)
     fecha_checkout = Column(Date, nullable=False)
     nombre_cliente = Column(String(200), nullable=False)

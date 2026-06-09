@@ -1,18 +1,37 @@
 from typing import List, Optional
 from datetime import date
+import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select, func, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from app.database import get_db
 from app.models.registro import Registro, RegistroHabitacion
 from app.models.catalogos import Habitacion
-from app.schemas.registro import RegistroCreate, RegistroUpdate, RegistroResponse
+from app.schemas.registro import RegistroCreate, RegistroUpdate, RegistroResponse, PaginatedResponse
+
+limiter = Limiter(key_func=get_remote_address)
+
+# Campos sensibles a excluir del broadcast WebSocket
+_WS_SENSITIVE_FIELDS = {"numero_identidad", "total"}
+
+
+def _ws_sanitize(data: dict) -> dict:
+    """Elimina campos sensibles del payload para broadcast WebSocket."""
+    return {k: v for k, v in data.items() if k not in _WS_SENSITIVE_FIELDS}
 from app.services.websocket_manager import manager
 
 router = APIRouter(prefix="/api/registros", tags=["registros"])
+
+
+def _escape_like(value: str) -> str:
+    """Escapa caracteres especiales de SQL LIKE: %, _, y backslash.
+    Previene LIKE DoS y garantiza que las búsquedas literales funcionen."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _registro_to_response(registro: Registro) -> RegistroResponse:
@@ -78,8 +97,10 @@ async def _sync_habitaciones(
 
 
 @router.post("/", response_model=RegistroResponse, status_code=201)
+@limiter.limit("60/minute")
 async def crear_registro(
     payload: RegistroCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     # Resolver nombre de la primera habitación
@@ -125,13 +146,13 @@ async def crear_registro(
     response = _registro_to_response(registro)
     await manager.broadcast({
         "tipo": "nuevo_registro",
-        "registro": response.model_dump(mode="json"),
+        "registro": _ws_sanitize(response.model_dump(mode="json")),
     })
 
     return response
 
 
-@router.get("/", response_model=List[RegistroResponse])
+@router.get("/", response_model=PaginatedResponse)
 async def listar_registros(
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -148,14 +169,24 @@ async def listar_registros(
         .options(selectinload(Registro.habitaciones))
     )
 
+    # Contador base (mismos filtros que la consulta de datos)
+    count_stmt = select(func.count(Registro.id))
+
     # Filtros opcionales combinados con AND
+    # Fix S6: escapar % y _ para prevenir LIKE DoS
     if nombre:
-        stmt = stmt.where(Registro.nombre_cliente.ilike(f"%{nombre}%"))
+        escaped = _escape_like(nombre)
+        stmt = stmt.where(Registro.nombre_cliente.ilike(f"%{escaped}%"))
+        count_stmt = count_stmt.where(Registro.nombre_cliente.ilike(f"%{escaped}%"))
     if identidad:
-        stmt = stmt.where(Registro.rtn_id.ilike(f"%{identidad}%"))
+        escaped = _escape_like(identidad)
+        stmt = stmt.where(Registro.rtn_id.ilike(f"%{escaped}%"))
+        count_stmt = count_stmt.where(Registro.rtn_id.ilike(f"%{escaped}%"))
     if checkin:
         stmt = stmt.where(Registro.fecha_checkin == checkin)
+        count_stmt = count_stmt.where(Registro.fecha_checkin == checkin)
     if habitacion:
+        escaped = _escape_like(habitacion)
         stmt = (
             stmt.join(
                 RegistroHabitacion,
@@ -165,11 +196,26 @@ async def listar_registros(
                 Habitacion,
                 Habitacion.id == RegistroHabitacion.habitacion_id,
             )
-            .where(Habitacion.nombre.ilike(f"%{habitacion}%"))
+            .where(Habitacion.nombre.ilike(f"%{escaped}%"))
+        )
+        count_stmt = (
+            count_stmt.join(
+                RegistroHabitacion,
+                RegistroHabitacion.registro_id == Registro.id,
+            )
+            .join(
+                Habitacion,
+                Habitacion.id == RegistroHabitacion.habitacion_id,
+            )
+            .where(Habitacion.nombre.ilike(f"%{escaped}%"))
         )
 
     # Orden por número de factura
     order_col = Registro.numero_factura.desc() if orden == "desc" else Registro.numero_factura.asc()
+
+    # Count total (aplicando los mismos filtros)
+    count_result = await db.execute(count_stmt)
+    total = count_result.scalar() or 0
 
     # Paginación
     stmt = (
@@ -181,7 +227,17 @@ async def listar_registros(
 
     result = await db.execute(stmt)
     registros = result.scalars().unique().all()
-    return [_registro_to_response(r) for r in registros]
+    items = [_registro_to_response(r) for r in registros]
+
+    page = (offset // limit) + 1 if limit > 0 else 1
+
+    return PaginatedResponse(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/count", response_model=int)
@@ -209,9 +265,11 @@ async def obtener_registro(
 
 
 @router.put("/{registro_id}", response_model=RegistroResponse)
+@limiter.limit("60/minute")
 async def actualizar_registro(
     registro_id: int,
     payload: RegistroUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
@@ -236,6 +294,10 @@ async def actualizar_registro(
     # Extraer habitaciones_ids antes de iterar
     habitaciones_ids = update_data.pop("habitaciones_ids", None)
 
+    # FIX E11: Si se envía nombre_habitacion sin habitaciones_ids,
+    # buscar la primera habitación relacionada y sincronizar su nombre
+    nombre_habitacion_provided = update_data.pop("nombre_habitacion", None)
+
     # Merge with existing dates for validation
     fecha_checkin = update_data.get("fecha_checkin", registro.fecha_checkin)
     fecha_checkout = update_data.get("fecha_checkout", registro.fecha_checkout)
@@ -256,6 +318,20 @@ async def actualizar_registro(
     if habitaciones_ids:
         primer_nombre = await _sync_habitaciones(db, registro, habitaciones_ids)
         registro.nombre_habitacion = primer_nombre
+    elif nombre_habitacion_provided is not None:
+        # FIX E11: nombre_habitacion sin habitaciones_ids → sincronizar primera habitación
+        registro.nombre_habitacion = nombre_habitacion_provided
+        # Si hay habitaciones relacionadas, actualizar nombre de la primera
+        if registro.habitaciones:
+            primera_relacion = registro.habitaciones[0]
+            primera_hab = primera_relacion.habitacion
+            if primera_hab and primera_hab.nombre != nombre_habitacion_provided:
+                primera_hab.nombre = nombre_habitacion_provided
+    elif nombre_habitacion_provided is None:
+        # No se envió nombre_habitacion ni habitaciones_ids — mantener consistencia
+        # Si hay habitaciones relacionadas, asegurar que nombre_habitacion coincida
+        if registro.habitaciones:
+            registro.nombre_habitacion = registro.habitaciones[0].habitacion.nombre
 
     await db.commit()
     await db.refresh(registro)
@@ -263,15 +339,17 @@ async def actualizar_registro(
     response = _registro_to_response(registro)
     await manager.broadcast({
         "tipo": "registro_actualizado",
-        "registro": response.model_dump(mode="json"),
+        "registro": _ws_sanitize(response.model_dump(mode="json")),
     })
 
     return response
 
 
 @router.delete("/{registro_id}", status_code=204)
+@limiter.limit("60/minute")
 async def eliminar_registro(
     registro_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(select(Registro).where(Registro.id == registro_id))

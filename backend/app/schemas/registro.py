@@ -97,8 +97,26 @@ class RegistroBase(BaseModel):
         return v
 
 
+class PaginatedResponse(BaseModel):
+    items: list
+    total: int
+    page: int
+    limit: int
+    offset: int
+
+
 class RegistroCreate(RegistroBase):
     habitaciones_ids: List[int] = Field(..., min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def validate_personas_vs_habitaciones(self) -> "RegistroCreate":
+        max_personas = len(self.habitaciones_ids) * 6
+        if self.numero_personas > max_personas:
+            raise ValueError(
+                f"numero_personas ({self.numero_personas}) excede el máximo "
+                f"para {len(self.habitaciones_ids)} habitación(es): {max_personas}"
+            )
+        return self
 
 
 class RegistroUpdate(BaseModel):
@@ -146,6 +164,34 @@ class RegistroUpdate(BaseModel):
         if v is not None and v <= 0:
             raise ValueError("El total debe ser mayor a 0")
         return v
+
+    @model_validator(mode="after")
+    def validate_identidad_update(self) -> "RegistroUpdate":
+        tipo = self.tipo_identidad
+        num = self.numero_identidad
+
+        if tipo is None or num is None:
+            return self
+
+        if tipo == "ID HN":
+            if not re.match(r"^\d{13}$", num):
+                raise ValueError(
+                    f"ID HN debe tener exactamente 13 dígitos. "
+                    f"Longitud actual: {len(num)}"
+                )
+        elif tipo == "RTN HN":
+            if not re.match(r"^\d{14}$", num):
+                raise ValueError(
+                    f"RTN HN debe tener exactamente 14 dígitos. "
+                    f"Longitud actual: {len(num)}"
+                )
+        elif tipo in ("Pasaporte", "ID Extranjera"):
+            if len(num) < 3:
+                raise ValueError(
+                    f"{tipo} debe tener al menos 3 caracteres"
+                )
+
+        return self
 
 
 class RegistroResponse(RegistroBase):
