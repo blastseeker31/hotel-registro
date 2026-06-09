@@ -21,7 +21,7 @@ async function request(url, options = {}) {
   return res.json();
 }
 
-// Registros
+// Registros — GET ahora devuelve { items, total, page, limit, offset }
 export const getRegistros = (params = {}) => {
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, val]) => {
@@ -56,6 +56,16 @@ export const deleteRegistro = (id) =>
 // Count
 export const getRegistrosCount = () =>
   request('/api/registros/count');
+
+// Estadísticas
+export const getEstadisticasResumen = () =>
+  request('/api/estadisticas/resumen');
+
+export const getMetodoPago = () =>
+  request('/api/estadisticas/metodo-pago');
+
+export const getTendenciaMensual = (meses = 12) =>
+  request(`/api/estadisticas/tendencia-mensual?meses=${meses}`);
 
 // Catálogos
 export const getNacionalidades = () =>

@@ -16,6 +16,51 @@ body {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background-color: #F7F4EF;
   color: #1a1a2e;
+  overflow: hidden;
+}
+
+/* dvh fallback + tailwind h-dvh */
+.h-dvh {
+  height: 100dvh;
+}
+
+/* Animaciones */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.25s ease-out both;
+}
+
+/* Auth modal animations — Linear/Stripe style */
+@keyframes authFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.animate-authFadeIn {
+  animation: authFadeIn 0.5s ease-out both;
+}
+
+@keyframes authFadeOut {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+.animate-authFadeOut {
+  animation: authFadeOut 0.4s ease-in both;
+}
+
+@keyframes authShake {
+  0%, 100% { transform: translateX(0); }
+  10%, 30%, 50%, 70%, 90% { transform: translateX(-4px); }
+  20%, 40%, 60%, 80% { transform: translateX(4px); }
+}
+
+.animate-authShake {
+  animation: authShake 0.5s ease-in-out both;
 }
 
 input[type='date']::-webkit-calendar-picker-indicator {
@@ -30,20 +75,113 @@ input[type='date']::-webkit-calendar-picker-indicator:hover {
 
 /* Custom scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  border-radius: 3px;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: #c4a86b;
-  border-radius: 3px;
+  border-radius: 2px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: #9B7B3A;
+}
+
+/* Ocultar spinners nativos en inputs type="number" */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* Input bg aprobado */
+.input-cream {
+  background-color: #FBFAF7;
+}
+
+/* Focus: borde dorado más grueso */
+.input-cream:focus {
+  border-bottom-width: 3px;
+  border-bottom-color: #9B7B3A;
+  outline: none;
+}
+
+/* Clase utilitaria para labels 11px uppercase */
+.label-capture {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  font-weight: 600;
+  color: rgba(26, 26, 46, 0.7);
+  margin-bottom: 4px;
+  display: block;
+}
+
+/* Botones sin border-radius (decisión 5) */
+.btn-capture {
+  border-radius: 0;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  padding: 10px 20px;
+  transition: all 0.15s ease;
+  cursor: pointer;
+  border: none;
+}
+
+.btn-capture:active {
+  transform: scale(0.97);
+}
+
+.btn-primary {
+  background-color: #9B7B3A;
+  color: white;
+}
+
+.btn-primary:hover {
+  background-color: #7D622E;
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background-color: #e5e5e5;
+  color: rgba(26, 26, 46, 0.7);
+}
+
+.btn-secondary:hover {
+  background-color: #d1d1d1;
+}
+
+/* Step pills compactos sin radius */
+.step-pill {
+  width: 28px;
+  height: 28px;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  transition: all 0.3s ease;
+}
+
+/* Progress bar */
+.step-connector {
+  height: 2px;
+  transition: background-color 0.4s ease;
 }

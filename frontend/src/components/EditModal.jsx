@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { updateRegistro, getNacionalidades, getHabitaciones } from '../api';
 
 const DEPARTAMENTOS_HN = [
@@ -17,6 +17,70 @@ const TIPOS_IDENTIDAD = [
   { value: 'Pasaporte', label: 'Pasaporte' },
   { value: 'ID Extranjera', label: 'ID Extranjera' },
 ];
+
+// ─── ComboBox para nacionalidad ────────────────────────────────────────────
+const NacionalidadComboBox = ({ options, value, onChange }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (isOpen) setSearch(value || '');
+  }, [isOpen, value]);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const filtered = search
+    ? options.filter((opt) => opt.toLowerCase().includes(search.toLowerCase()))
+    : options;
+
+  const select = (opt) => {
+    onChange(opt);
+    setIsOpen(false);
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <input
+        type="text"
+        className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gold focus:border-gold"
+        placeholder="Buscar nacionalidad..."
+        value={isOpen ? search : (value || '')}
+        onFocus={() => setIsOpen(true)}
+        onChange={(e) => { setSearch(e.target.value); if (!isOpen) setIsOpen(true); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setIsOpen(false);
+          else if (e.key === 'Enter' && filtered.length > 0 && isOpen) select(filtered[0]);
+        }}
+        onBlur={() => setTimeout(() => {
+          if (!containerRef.current?.contains(document.activeElement)) setIsOpen(false);
+        }, 150)}
+      />
+      {isOpen && filtered.length > 0 && (
+        <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+          {filtered.map((opt) => (
+            <button key={opt} type="button"
+              className={`w-full text-left px-3 py-2 text-sm hover:bg-gold/10 ${opt === value ? 'bg-gold/10 text-gold font-semibold' : 'text-dark'}`}
+              onMouseDown={(e) => { e.preventDefault(); select(opt); }}>
+              {opt}
+            </button>
+          ))}
+        </div>
+      )}
+      {isOpen && filtered.length === 0 && search && (
+        <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg p-3 text-sm text-dark/50">Sin resultados</div>
+      )}
+    </div>
+  );
+};
 
 export default function EditModal({ registro, onClose, onUpdated }) {
   const [form, setForm] = useState({});
@@ -363,11 +427,11 @@ export default function EditModal({ registro, onClose, onUpdated }) {
             <label className="block text-[11px] font-semibold text-dark/70 uppercase tracking-wide mb-1.5">
               Nacionalidad <span className="text-red-500">*</span>
             </label>
-            <select value={form.nacionalidad}
-              onChange={(e) => updateField('nacionalidad', e.target.value)}
-              className={selectCls('nacionalidad')}>
-              {nacionalidades.map((n) => (<option key={n} value={n}>{n}</option>))}
-            </select>
+            <NacionalidadComboBox
+              options={nacionalidades}
+              value={form.nacionalidad}
+              onChange={(val) => updateField('nacionalidad', val)}
+            />
           </div>
 
           {/* Procedencia */}
